@@ -1,39 +1,98 @@
 # ShortsCut Browser
 
-유튜브 접속 시 **쇼츠(Shorts) 영상과 광고, 앱 열기 버튼을 자동으로 숨기고 차단**하는 안드로이드 네이티브(`Kotlin + WebView`) 브라우저 앱입니다.
+> **유튜브 쇼츠는 깔끔하게 차단하고, 세 손가락 스와이프로 브라우저 UI까지 숨길 수 있는 초경량 안드로이드 브라우저**
+
+![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84?style=flat-square&logo=android&logoColor=white)
+![Kotlin](https://img.shields.io/badge/Kotlin-Native%20WebView-7F52FF?style=flat-square&logo=kotlin&logoColor=white)
+![Version](https://img.shields.io/badge/Version-1.2.0-blue?style=flat-square)
 
 ---
 
-## 주요 기능
+## 왜 만들었나요?
 
-- **유튜브 쇼츠 3중 차단**
-  1. **DOM 숨김 (CSS + `MutationObserver`)**: 하단 Shorts 탭, 홈 피드 쇼츠 선반, 검색/추천 목록의 쇼츠 카드, 채널 내 Shorts 탭 및 필터 칩 실시간 숨김
-  2. **클릭·SPA 라우팅 차단**: `/shorts/` 링크 클릭 및 유튜브 SPA 페이지 전환 가로채기
-  3. **네이티브 URL 차단 (`WebViewClient`)**: 주소창 입력·외부 링크를 통한 `/shorts/` 진입 차단
-- **브레이브(Brave) 방식 경량 광고 차단 (ON/OFF 설정 지원)**
-  1. **네트워크 차단 (`shouldInterceptRequest`)**: 주요 광고·트래킹 도메인 및 유튜브 광고 엔드포인트 차단
-  2. **`document_start` JSON 가지치기 (`json-prune`)**: `ytInitialPlayerResponse`, `JSON.parse`, `Response.json`에서 `adPlacements`, `playerAds`, `adSlots` 제거
-  3. **안전망(Fallback)**: 피드/배너 광고 숨김 + 잔여 동영상 광고 자동 음소거·스킵
-- **유튜브 내 "앱 열기" 버튼 및 설치 유도 배너 자동 숨김**
-- **UI 숨김 모드 + 세 손가락 스와이프 제스처**
-  - **설정 → UI 숨김** 또는 **세 손가락으로 화면을 위로 쓸어올리기**: 상단 URL 입력창 + 하단 이동창 숨김
-  - **세 손가락으로 화면을 아래로 쓸어내리기**: 숨겨진 상단/하단 UI 다시 표시
-- **설정 메뉴(톱니바퀴)**
-  - 쇼츠 차단 ON/OFF 및 링크 처리 모드(**완전 차단** ↔ **일반 영상(`/watch?v=`)으로 자동 변환**)
-  - 유튜브 광고 차단 (브레이브 방식) ON/OFF
-  - UI 숨김 (제스처 조작법 안내 포함)
-  - PC(데스크톱) 모드 전환
-  - 캐시 삭제(로그인 유지) / 쿠키 포함 전체 초기화
-- **실사용 편의 기능**
-  - 화면 최상단에서 아래로 당겨 새로고침(Pull-to-Refresh) 지원
-  - User-Agent `; wv` 제거로 구글/유튜브 로그인 정상 지원 및 쿠키 유지
-  - `intent://` 가로채기로 기본 유튜브 앱으로 튕김 방지
-  - 전체화면 영상 재생 시 자동 가로모드 및 상/하단 바 숨김
+1. **쇼츠 없는 쾌적한 유튜브**: 유튜브를 켤 때마다 시선을 뺏는 쇼츠(Shorts) 선반, 하단 쇼츠 탭, 검색 결과 속 쇼츠를 전부 가려줍니다.
+2. **진짜 필요했던 '세 손가락 UI 숨김' 제스처**: 모바일 브라우저로 영상이나 웹을 볼 때 상단 URL 입력창과 하단 이동바가 화면을 계속 차지하는 게 불편했는데, 정작 기존 브라우저들은 간편하게 숨기고 꺼내는 제스처를 잘 지원하지 않습니다. 그래서 **세 손가락 스와이프 한 번으로 UI를 완전히 숨기고 다시 불러오는 기능**을 직접 넣었습니다.
 
 ---
 
-## 프로젝트 구조
+## 핵심 기능
 
+### 1. 세 손가락 UI 숨김 / 표시 제스처 (시그니처 기능)
+상단 URL 입력창과 하단 네비게이션 바를 **세 손가락 스와이프**로 언제든 숨기고 다시 꺼낼 수 있습니다.
+
+| 제스처 | 동작 |
+|---|---|
+| **세 손가락으로 위로 쓸어올리기** | 상단 URL창 + 하단 이동바 **완전 숨김** (넓은 전체화면 감상) |
+| **세 손가락으로 아래로 쓸어내리기** | 숨겨진 상단·하단 UI **다시 표시** |
+
+- 우측 상단 **설정(톱니바퀴) → UI 숨김** 버튼으로도 바로 숨길 수 있으며, 메뉴 안에도 조작법이 안내되어 있습니다.
+- 숨김 상태는 앱을 껐다 켜도 유지됩니다.
+
+---
+
+### 2. 유튜브 쇼츠 3중 차단
+- **DOM 실시간 숨김**: 하단 `Shorts` 탭, 홈 피드 쇼츠 선반, 검색/추천 목록의 쇼츠 카드, 채널 내 쇼츠 탭 및 필터 칩 제거
+- **클릭 & SPA 라우팅 차단**: `/shorts/` 링크 클릭이나 페이지 전환을 즉시 가로챔
+- **링크 처리 모드 선택 가능** (설정 메뉴):
+  - `완전 차단` (기본값): 쇼츠 진입 자체를 막음
+  - `일반 영상으로 변환`: `/shorts/...` 링크를 일반 플레이어(`/watch?v=...`)로 자동 전환
+- 상단 **`쇼츠차단 ON/OFF`** 버튼으로 언제든 원터치 전환 + 하단 실시간 차단 카운터 제공
+
+---
+
+### 3. 경량 광고 차단 & "앱 열기" 버튼 숨김
+- **브레이브(Brave) 방식 경량 광고 차단** (기본 ON, 설정에서 ON/OFF 가능)
+  - 광고·트래킹 도메인 네트워크 차단 (`shouldInterceptRequest`)
+  - `document_start` 시점 JSON 가지치기(`json-prune`)로 유튜브 플레이어 응답의 광고 데이터 제거
+  - 피드/배너 광고 숨김 + 잔여 동영상 광고 자동 음소거·스킵
+- **유튜브 내 `앱 열기` 버튼 및 앱 설치 유도 배너 자동 숨김**
+- 링크를 눌러도 기본 유튜브 앱으로 튕기지 않고 브라우저 안에서 그대로 유지
+
+---
+
+### 4. 실사용 브라우저 편의 기능
+- **당겨서 새로고침 (Pull-to-Refresh)**: 화면 최상단에서 아래로 당겨 즉시 새로고침
+- **구글 / 유튜브 로그인 완벽 지원**: User-Agent 최적화 및 쿠키 유지
+- **전체화면 가로모드 자동 전환**: 영상 전체화면 시 시스템 바 숨김 및 가로 회전 지원
+- **PC(데스크톱) 모드 전환**, 캐시 삭제(로그인 유지) / 전체 초기화
+
+---
+
+## 설치 방법 (Android)
+
+> Android 8.0 이상 기기에서 바로 설치할 수 있습니다. (약 5.8 MB)
+
+1. 이 저장소의 **Releases** 탭에서 최신 `.apk` 파일(`ShortsCut-v1.2.0-debug.apk`)을 다운로드합니다.
+2. 스마트폰의 파일 앱(내 파일)에서 다운로드한 `.apk` 파일을 실행합니다.
+3. **"출처를 알 수 없는 앱 설치"** 안내가 나오면 허용 후 설치를 완료합니다.
+4. `ShortsCut` 앱을 실행하면 쇼츠가 차단된 모바일 유튜브가 바로 열립니다.
+
+---
+
+## 개발자용 빌드 가이드
+
+### 개발 환경
+- **언어 / UI**: Kotlin + ViewBinding (XML) + Android `WebView` (`androidx.webkit`)
+- **Gradle / AGP**: Gradle `9.9.3` / Android Gradle Plugin `9.5.3`
+- **SDK**: `minSdk 26` / `compileSdk 35` / `targetSdk 35`
+- **JDK**: Java 21 이상 (OpenJDK 25 기준 빌드 확인 완료)
+
+### 터미널에서 Debug APK 빌드
+```powershell
+# 프로젝트 루트에서 실행
+.\gradlew.bat assembleDebug
+```
+- 생성 경로: `app/build/outputs/apk/debug/app-debug.apk`
+- USB 연결 시 바로 설치:
+  ```powershell
+  adb install -r app/build/outputs/apk/debug/app-debug.apk
+  ```
+
+### Android Studio에서 빌드
+1. Android Studio에서 프로젝트 폴더 열기
+2. Gradle Sync 완료 후 `Build` → `Build Bundle(s) / APK(s)` → `Build APK(s)`
+
+### 프로젝트 구조
 ```text
 shorts_cut_browser/
 ├── app/
@@ -41,64 +100,22 @@ shorts_cut_browser/
 │   └── src/main/
 │       ├── AndroidManifest.xml
 │       ├── java/com/shortcut/browser/
-│       │   ├── MainActivity.kt      # WebView 브라우저, 세 손가락 UI 숨김 제스처, 전체화면, 설정 UI
+│       │   ├── MainActivity.kt      # WebView 브라우저, 세 손가락 UI 숨김 제스처, 당겨서 새로고침, 설정 UI
 │       │   ├── ShortsBlocker.kt     # 유튜브 쇼츠 차단 CSS/JS 및 URL 필터 엔진
 │       │   ├── AdBlocker.kt         # 브레이브 방식 광고 차단(json-prune/네트워크/DOM) + 앱 열기 숨김
 │       │   └── Prefs.kt             # SharedPreferences 설정 저장
 │       └── res/                     # 레이아웃, 다크 테마, 아이콘 리소스
 ├── build.gradle.kts
 ├── settings.gradle.kts
-├── local.properties                 # 로컬 Android SDK 경로
-└── gradlew.bat                      # Gradle 9.9.3 래퍼
+└── gradlew.bat
 ```
 
----
-
-## 개발 환경
-
-- **언어 / UI**: Kotlin + Android ViewBinding (XML) + Android `WebView` (`androidx.webkit`)
-- **Gradle / AGP**: Gradle `9.9.3` / Android Gradle Plugin `9.5.3`
-- **SDK**: `minSdk 26` / `compileSdk 35` / `targetSdk 35` (Android 8.0+ 지원, 갤럭시 노트10 Android 12 호환)
-- **환경변수 (Windows 사용자 환경변수)**
-  - `ANDROID_HOME=D:\Android\Sdk`
-  - `JAVA_HOME=D:\D_Programs\AndroidStudio\jbr` (OpenJDK 25)
-
----
-
-## 빌드 방법
-
-### 1. 터미널(PowerShell)에서 Debug APK 빌드
-
-프로젝트 루트(`d:\D_Develop\shorts_cut_browser`)에서 실행합니다.
-
-```powershell
-.\gradlew.bat assembleDebug
-```
-
-- 빌드 결과물: `app\build\outputs\apk\debug\app-debug.apk`
-- (편의용 복사본: `ShortsCut-v1.2.0-debug.apk`)
-
-### 2. Android Studio에서 빌드
-
-1. Android Studio에서 `d:\D_Develop\shorts_cut_browser` 폴더 열기
-2. Gradle Sync 완료 후 상단 메뉴 `Build` → `Build Bundle(s) / APK(s)` → `Build APK(s)`
-
----
-
-## 기기 설치 방법
-
-### 방법 A: APK 파일 직접 설치 (권장)
-1. `ShortsCut-v1.2.0-debug.apk` (또는 `app\build\outputs\apk\debug\app-debug.apk`)를 스마트폰으로 복사
-2. 폰의 파일 앱에서 APK 실행 후 **"출처를 알 수 없는 앱 설치"** 허용하여 설치
-
-### 방법 B: USB 연결 후 ADB 설치
-```powershell
-adb install -r app\build\outputs\apk\debug\app-debug.apk
-```
-
----
-
-## 유지보수 팁
-
-- 쇼츠 차단 규칙 수정: `app/src/main/java/com/shortcut/browser/ShortsBlocker.kt` (`SHORTS_HIDE_CSS`, `sweepDom()`)
+### 유지보수 팁
+- 쇼츠 차단 셀렉터 수정: `app/src/main/java/com/shortcut/browser/ShortsBlocker.kt`
 - 광고 차단 / 앱 열기 숨김 규칙 수정: `app/src/main/java/com/shortcut/browser/AdBlocker.kt`
+
+---
+
+## 안내 (Disclaimer)
+
+이 프로젝트는 개인 학습 및 웹 브라우징 편의를 위해 제작된 오픈소스 프로젝트이며, **Google LLC 또는 YouTube와 공식적인 관련이 없습니다.**
