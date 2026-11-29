@@ -4,7 +4,10 @@
 
 [![Download APK](https://img.shields.io/badge/APK%20다운로드-Latest%20Release-FF3B30?style=for-the-badge&logo=android&logoColor=white)](https://github.com/YoHaiYo/shorts_cut_browser/releases/latest)
 
-**바로 다운로드:** [최신 버전 APK 다운로드 (GitHub Releases)](https://github.com/YoHaiYo/shorts_cut_browser/releases/latest)
+### 다운로드 방법 (초보자 가이드)
+1. 위 빨간색 **APK 다운로드** 버튼(또는 [여기 다운로드 페이지](https://github.com/YoHaiYo/shorts_cut_browser/releases/latest))을 누릅니다.
+2. 열린 페이지 아래쪽 **`Assets`** 항목에서 **`ShortsCut-v1.2.0-debug.apk`** 를 눌러 다운로드합니다. *(※ `Source code`가 아니라 맨 위 `.apk` 파일을 누르세요!)*
+3. 다운로드가 끝나면 폰에서 `.apk` 파일을 실행하고, **"출처를 알 수 없는 앱 설치"** 허용 후 설치하면 끝!
 
 ![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84?style=flat-square&logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-Native%20WebView-7F52FF?style=flat-square&logo=kotlin&logoColor=white)
@@ -66,10 +69,11 @@
 
 > Android 8.0 이상 기기에서 바로 설치할 수 있습니다. (약 5.8 MB)
 
-1. [Releases 페이지](https://github.com/YoHaiYo/shorts_cut_browser/releases/latest)에서 최신 `.apk` 파일(`ShortsCut-v1.2.0-debug.apk`)을 다운로드합니다.
-2. 스마트폰의 파일 앱(내 파일)에서 다운로드한 `.apk` 파일을 실행합니다.
-3. **"출처를 알 수 없는 앱 설치"** 안내가 나오면 허용 후 설치를 완료합니다.
-4. `ShortsCut` 앱을 실행하면 쇼츠가 차단된 모바일 유튜브가 바로 열립니다.
+1. [다운로드 페이지 (GitHub Releases)](https://github.com/YoHaiYo/shorts_cut_browser/releases/latest)로 이동합니다.
+2. 페이지 아래쪽 **`Assets`** 목록에서 **`ShortsCut-v1.2.0-debug.apk`** 파일을 클릭해 다운로드합니다. *(※ `Source code (zip / tar.gz)`는 소스코드 파일이므로 누르지 마세요!)*
+3. 스마트폰의 파일 앱(내 파일 → 다운로드)에서 방금 받은 `.apk` 파일을 터치해 실행합니다.
+4. **"출처를 알 수 없는 앱 설치"** 안내가 나오면 허용 후 설치를 완료합니다.
+5. 홈 화면의 `ShortsCut` 앱을 실행하면 쇼츠가 차단된 모바일 유튜브가 바로 열립니다.
 
 ---
 
