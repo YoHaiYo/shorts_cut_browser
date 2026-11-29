@@ -72,16 +72,23 @@
             android:progressTint="@color/accent_red"
             android:visibility="gone" />
 
-        <!-- WebView -->
-        <WebView
-            android:id="@+id/webView"
+        <!-- Pull-to-Refresh + WebView -->
+        <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+            android:id="@+id/swipeRefresh"
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="1"
-            android:background="@color/bg_primary" />
+            android:layout_weight="1">
+
+            <WebView
+                android:id="@+id/webView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@color/bg_primary" />
+        </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 
         <!-- Divider -->
         <View
+            android:id="@+id/bottomDivider"
             android:layout_width="match_parent"
             android:layout_height="1dp"
             android:background="@color/divider" />

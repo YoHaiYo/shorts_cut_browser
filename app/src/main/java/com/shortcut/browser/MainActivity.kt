@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -15,6 +16,7 @@ import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -26,6 +28,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.shortcut.browser.databinding.ActivityMainBinding
 
 class MainActivity : AppCompatActivity() {
@@ -40,17 +44,34 @@ class MainActivity : AppCompatActivity() {
     private var mobileUserAgent: String = ""
     private var blockedTotal: Int = 0
 
+    // Three-finger swipe gesture state for hiding/showing browser UI
+    private var threeFingerTracking = false
+    private var threeFingerTriggered = false
+    private var threeFingerStartY = 0f
+    private var threeFingerThresholdPx = 0f
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
         prefs = Prefs(this)
+        threeFingerThresholdPx = 56f * resources.displayMetrics.density
 
         setupWebView()
+        setupSwipeRefresh()
         setupToolbarAndControls()
         setupBackNavigation()
         updateShieldUi()
+        applyUiVisibility(prefs.uiHidden)
+
+        if (prefs.uiHidden) {
+            Toast.makeText(
+                this,
+                "UI 숨김 모드 · 세 손가락으로 아래로 쓸어내리면 표시됩니다",
+                Toast.LENGTH_LONG
+            ).show()
+        }
 
         if (savedInstanceState != null) {
             binding.webView.restoreState(savedInstanceState)
@@ -68,6 +89,102 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (customView == null) {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    if (ev.pointerCount == 3) {
+                        threeFingerTracking = true
+                        threeFingerTriggered = false
+                        threeFingerStartY = averagePointerY(ev)
+                    } else if (ev.pointerCount > 3) {
+                        threeFingerTracking = false
+                    }
+                }
+
+                MotionEvent.ACTION_MOVE -> {
+                    if (threeFingerTracking && !threeFingerTriggered && ev.pointerCount == 3) {
+                        val deltaY = averagePointerY(ev) - threeFingerStartY
+                        if (deltaY < -threeFingerThresholdPx) {
+                            threeFingerTriggered = true
+                            cancelWebViewTouch(ev)
+                            if (!prefs.uiHidden) {
+                                setUiHidden(true, showToast = true)
+                            }
+                            return true
+                        } else if (deltaY > threeFingerThresholdPx) {
+                            threeFingerTriggered = true
+                            cancelWebViewTouch(ev)
+                            if (prefs.uiHidden) {
+                                setUiHidden(false, showToast = true)
+                            }
+                            return true
+                        }
+                    }
+                    if (threeFingerTriggered) {
+                        return true
+                    }
+                }
+
+                MotionEvent.ACTION_POINTER_UP -> {
+                    if (ev.pointerCount <= 3) {
+                        threeFingerTracking = false
+                    }
+                }
+
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val wasTriggered = threeFingerTriggered
+                    threeFingerTracking = false
+                    threeFingerTriggered = false
+                    if (wasTriggered) {
+                        return true
+                    }
+                }
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    private fun averagePointerY(ev: MotionEvent): Float {
+        var sum = 0f
+        val count = ev.pointerCount
+        for (i in 0 until count) {
+            sum += ev.getY(i)
+        }
+        return if (count > 0) sum / count else 0f
+    }
+
+    private fun cancelWebViewTouch(sourceEvent: MotionEvent) {
+        val cancelEvent = MotionEvent.obtain(sourceEvent)
+        cancelEvent.action = MotionEvent.ACTION_CANCEL
+        super.dispatchTouchEvent(cancelEvent)
+        cancelEvent.recycle()
+    }
+
+    private fun setUiHidden(hidden: Boolean, showToast: Boolean) {
+        prefs.uiHidden = hidden
+        applyUiVisibility(hidden)
+        if (showToast) {
+            val msg = if (hidden) {
+                "UI 숨김 · 세 손가락으로 아래로 쓸어내리면 다시 표시됩니다"
+            } else {
+                "UI 표시됨 · 세 손가락으로 위로 쓸어올리면 숨김"
+            }
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun applyUiVisibility(hidden: Boolean) {
+        val vis = if (hidden) View.GONE else View.VISIBLE
+        binding.topBar.visibility = vis
+        binding.bottomBar.visibility = vis
+        binding.bottomDivider.visibility = vis
+        if (hidden) {
+            binding.etUrl.clearFocus()
+            hideKeyboard(binding.etUrl)
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun setupWebView() {
         val webView = binding.webView
@@ -79,7 +196,6 @@ class MainActivity : AppCompatActivity() {
 
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
-        settings.databaseEnabled = true
         settings.mediaPlaybackRequiresUserGesture = false
         settings.loadWithOverviewMode = true
         settings.useWideViewPort = true
@@ -94,9 +210,34 @@ class MainActivity : AppCompatActivity() {
         cookieManager.setAcceptCookie(true)
         cookieManager.setAcceptThirdPartyCookies(webView, true)
 
+        // Brave-style document_start JSON pruning before YouTube scripts execute
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            WebViewCompat.addDocumentStartJavaScript(
+                webView,
+                AdBlocker.buildDocumentStartScript(),
+                setOf("https://m.youtube.com", "https://www.youtube.com", "https://youtube.com")
+            )
+        }
+
         webView.addJavascriptInterface(ShortsJsBridge(), "ShortsBridge")
         webView.webViewClient = createWebViewClient()
         webView.webChromeClient = createWebChromeClient()
+    }
+
+    private fun setupSwipeRefresh() {
+        binding.swipeRefresh.setProgressBackgroundColorSchemeColor(
+            ContextCompat.getColor(this, R.color.bg_surface)
+        )
+        binding.swipeRefresh.setColorSchemeColors(
+            ContextCompat.getColor(this, R.color.accent_red),
+            ContextCompat.getColor(this, R.color.accent_green)
+        )
+        binding.swipeRefresh.setOnChildScrollUpCallback { _, _ ->
+            binding.webView.scrollY > 0 || threeFingerTracking || customView != null
+        }
+        binding.swipeRefresh.setOnRefreshListener {
+            binding.webView.reload()
+        }
     }
 
     private fun applyUserAgent(settings: WebSettings) {
@@ -104,6 +245,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun createWebViewClient(): WebViewClient = object : WebViewClient() {
+
+        override fun shouldInterceptRequest(
+            view: WebView?,
+            request: WebResourceRequest?
+        ): WebResourceResponse? {
+            if (prefs.adBlockEnabled) {
+                val url = request?.url?.toString()
+                if (AdBlocker.shouldBlockRequest(url)) {
+                    return AdBlocker.emptyResponse()
+                }
+            }
+            return super.shouldInterceptRequest(view, request)
+        }
 
         override fun shouldOverrideUrlLoading(
             view: WebView,
@@ -133,23 +287,24 @@ class MainActivity : AppCompatActivity() {
             updateUrlBar(url)
             updateNavButtons()
             if (ShortsBlocker.isYouTubeHost(url)) {
-                injectShortsBlocker(view)
+                injectYouTubeScripts(view)
             }
         }
 
         override fun onPageCommitVisible(view: WebView, url: String?) {
             super.onPageCommitVisible(view, url)
             if (ShortsBlocker.isYouTubeHost(url)) {
-                injectShortsBlocker(view)
+                injectYouTubeScripts(view)
             }
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
             super.onPageFinished(view, url)
+            binding.swipeRefresh.isRefreshing = false
             updateUrlBar(url)
             updateNavButtons()
             if (ShortsBlocker.isYouTubeHost(url)) {
-                injectShortsBlocker(view)
+                injectYouTubeScripts(view)
             }
         }
 
@@ -168,7 +323,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     return
                 }
-                injectShortsBlocker(view)
+                injectYouTubeScripts(view)
             }
         }
     }
@@ -224,6 +379,7 @@ class MainActivity : AppCompatActivity() {
                 binding.progressBar.progress = newProgress
             } else {
                 binding.progressBar.visibility = View.GONE
+                binding.swipeRefresh.isRefreshing = false
             }
         }
 
@@ -273,12 +429,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun injectShortsBlocker(webView: WebView) {
-        val script = ShortsBlocker.buildInjectionScript(
+    private fun injectYouTubeScripts(webView: WebView) {
+        val shortsScript = ShortsBlocker.buildInjectionScript(
             enabled = prefs.shortsBlockEnabled,
             redirectToWatch = prefs.redirectShortsToWatch
         )
-        webView.evaluateJavascript(script, null)
+        val adAndOpenAppScript = AdBlocker.buildDomScript(
+            adBlockEnabled = prefs.adBlockEnabled
+        )
+        webView.evaluateJavascript(shortsScript, null)
+        webView.evaluateJavascript(adAndOpenAppScript, null)
     }
 
     private fun setupToolbarAndControls() {
@@ -300,7 +460,7 @@ class MainActivity : AppCompatActivity() {
             prefs.shortsBlockEnabled = !prefs.shortsBlockEnabled
             updateShieldUi()
             if (ShortsBlocker.isYouTubeHost(binding.webView.url)) {
-                injectShortsBlocker(binding.webView)
+                injectYouTubeScripts(binding.webView)
             }
             val msg = if (prefs.shortsBlockEnabled) "쇼츠 차단이 켜졌습니다" else "쇼츠 차단이 꺼졌습니다"
             Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
@@ -355,6 +515,12 @@ class MainActivity : AppCompatActivity() {
         } else {
             "쇼츠 링크 처리: 완전 차단 (탭하여 변경)"
         }
+        val adBlockLabel = if (prefs.adBlockEnabled) {
+            "유튜브 광고 차단 (브레이브 방식): ON"
+        } else {
+            "유튜브 광고 차단 (브레이브 방식): OFF"
+        }
+        val uiHideLabel = "UI 숨김 (상단 URL창·하단바 숨기기)\n└ 세 손가락 위로: 숨김 / 세 손가락 아래로: 다시 표시"
         val desktopLabel = if (prefs.desktopMode) {
             "PC(데스크톱) 모드: ON"
         } else {
@@ -364,6 +530,8 @@ class MainActivity : AppCompatActivity() {
         val items = arrayOf(
             if (prefs.shortsBlockEnabled) "쇼츠 차단: ON (탭하여 끄기)" else "쇼츠 차단: OFF (탭하여 켜기)",
             shortsModeLabel,
+            adBlockLabel,
+            uiHideLabel,
             desktopLabel,
             "유튜브 캐시 삭제 (로그인 유지)",
             "쿠키 포함 전체 데이터 초기화"
@@ -377,13 +545,13 @@ class MainActivity : AppCompatActivity() {
                         prefs.shortsBlockEnabled = !prefs.shortsBlockEnabled
                         updateShieldUi()
                         if (ShortsBlocker.isYouTubeHost(binding.webView.url)) {
-                            injectShortsBlocker(binding.webView)
+                            injectYouTubeScripts(binding.webView)
                         }
                     }
                     1 -> {
                         prefs.redirectShortsToWatch = !prefs.redirectShortsToWatch
                         if (ShortsBlocker.isYouTubeHost(binding.webView.url)) {
-                            injectShortsBlocker(binding.webView)
+                            injectYouTubeScripts(binding.webView)
                         }
                         val modeMsg = if (prefs.redirectShortsToWatch) {
                             "쇼츠 링크를 일반 영상 플레이어로 변환합니다"
@@ -393,16 +561,29 @@ class MainActivity : AppCompatActivity() {
                         Toast.makeText(this, modeMsg, Toast.LENGTH_SHORT).show()
                     }
                     2 -> {
+                        prefs.adBlockEnabled = !prefs.adBlockEnabled
+                        val adMsg = if (prefs.adBlockEnabled) {
+                            "유튜브 광고 차단을 켰습니다"
+                        } else {
+                            "유튜브 광고 차단을 껐습니다"
+                        }
+                        Toast.makeText(this, adMsg, Toast.LENGTH_SHORT).show()
+                        binding.webView.reload()
+                    }
+                    3 -> {
+                        setUiHidden(true, showToast = true)
+                    }
+                    4 -> {
                         prefs.desktopMode = !prefs.desktopMode
                         applyUserAgent(binding.webView.settings)
                         binding.webView.reload()
                     }
-                    3 -> {
+                    5 -> {
                         binding.webView.clearCache(true)
                         Toast.makeText(this, "캐시를 삭제했습니다", Toast.LENGTH_SHORT).show()
                         binding.webView.reload()
                     }
-                    4 -> {
+                    6 -> {
                         binding.webView.clearCache(true)
                         binding.webView.clearHistory()
                         CookieManager.getInstance().removeAllCookies(null)
