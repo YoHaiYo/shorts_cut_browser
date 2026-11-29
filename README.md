@@ -2,6 +2,10 @@
 
 > **유튜브 쇼츠는 깔끔하게 차단하고, 세 손가락 스와이프로 브라우저 UI까지 숨길 수 있는 초경량 안드로이드 브라우저**
 
+[![Download APK](https://img.shields.io/badge/APK%20다운로드-Latest%20Release-FF3B30?style=for-the-badge&logo=android&logoColor=white)](https://github.com/YoHaiYo/shorts_cut_browser/releases/latest)
+
+**바로 다운로드:** [최신 버전 APK 다운로드 (GitHub Releases)](https://github.com/YoHaiYo/shorts_cut_browser/releases/latest)
+
 ![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84?style=flat-square&logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-Native%20WebView-7F52FF?style=flat-square&logo=kotlin&logoColor=white)
 ![Version](https://img.shields.io/badge/Version-1.2.0-blue?style=flat-square)
@@ -62,7 +66,7 @@
 
 > Android 8.0 이상 기기에서 바로 설치할 수 있습니다. (약 5.8 MB)
 
-1. 이 저장소의 **Releases** 탭에서 최신 `.apk` 파일(`ShortsCut-v1.2.0-debug.apk`)을 다운로드합니다.
+1. [Releases 페이지](https://github.com/YoHaiYo/shorts_cut_browser/releases/latest)에서 최신 `.apk` 파일(`ShortsCut-v1.2.0-debug.apk`)을 다운로드합니다.
 2. 스마트폰의 파일 앱(내 파일)에서 다운로드한 `.apk` 파일을 실행합니다.
 3. **"출처를 알 수 없는 앱 설치"** 안내가 나오면 허용 후 설치를 완료합니다.
 4. `ShortsCut` 앱을 실행하면 쇼츠가 차단된 모바일 유튜브가 바로 열립니다.
