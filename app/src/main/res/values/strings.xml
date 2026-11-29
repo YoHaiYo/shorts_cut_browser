@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ShortsCut</string>
+    <string name="url_hint">URL 입력 또는 검색</string>
+    <string name="shorts_on">쇼츠차단 ON</string>
+    <string name="shorts_off">쇼츠차단 OFF</string>
+    <string name="shorts_blocked_toast">쇼츠 영상이 차단되었습니다</string>
+    <string name="shorts_redirected_toast">일반 영상 플레이어로 전환했습니다</string>
+    <string name="press_back_again">한 번 더 누르면 종료됩니다</string>
+    <string name="settings_title">ShortsCut 설정</string>
+</resources>
