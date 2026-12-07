@@ -27,11 +27,16 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(KEY_DESKTOP_MODE, false)
         set(value) = prefs.edit().putBoolean(KEY_DESKTOP_MODE, value).apply()
 
+    var darkMode: Boolean
+        get() = prefs.getBoolean(KEY_DARK_MODE, true)
+        set(value) = prefs.edit().putBoolean(KEY_DARK_MODE, value).apply()
+
     companion object {
         private const val KEY_SHORTS_BLOCK_ENABLED = "shorts_block_enabled"
         private const val KEY_REDIRECT_TO_WATCH = "redirect_to_watch"
         private const val KEY_AD_BLOCK_ENABLED = "ad_block_enabled"
         private const val KEY_UI_HIDDEN = "ui_hidden"
         private const val KEY_DESKTOP_MODE = "desktop_mode"
+        private const val KEY_DARK_MODE = "dark_mode"
     }
 }

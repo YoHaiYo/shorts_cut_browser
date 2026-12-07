@@ -1,13 +1,16 @@
 package com.shortcut.browser
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.KeyEvent
+import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -20,22 +23,33 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
-import androidx.appcompat.app.AlertDialog
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.shortcut.browser.databinding.ActivityMainBinding
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var prefs: Prefs
+    private lateinit var archiveStore: ArchiveStore
 
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
@@ -43,6 +57,7 @@ class MainActivity : AppCompatActivity() {
     private var lastToastMs: Long = 0L
     private var mobileUserAgent: String = ""
     private var blockedTotal: Int = 0
+    private var isPullRefreshBlockedByPage: Boolean = false
 
     // Three-finger swipe gesture state for hiding/showing browser UI
     private var threeFingerTracking = false
@@ -50,14 +65,30 @@ class MainActivity : AppCompatActivity() {
     private var threeFingerStartY = 0f
     private var threeFingerThresholdPx = 0f
 
+    private val archiveListLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val url = result.data?.getStringExtra(ArchiveListActivity.EXTRA_SELECTED_URL)
+            if (!url.isNullOrBlank()) {
+                binding.webView.loadUrl(url)
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        prefs = Prefs(this)
+        AppCompatDelegate.setDefaultNightMode(
+            if (prefs.darkMode) AppCompatDelegate.MODE_NIGHT_YES else AppCompatDelegate.MODE_NIGHT_NO
+        )
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        prefs = Prefs(this)
+        archiveStore = ArchiveStore(this)
         threeFingerThresholdPx = 56f * resources.displayMetrics.density
 
+        setupSafeAreaInsets()
         setupWebView()
         setupSwipeRefresh()
         setupToolbarAndControls()
@@ -65,7 +96,7 @@ class MainActivity : AppCompatActivity() {
         updateShieldUi()
         applyUiVisibility(prefs.uiHidden)
 
-        if (prefs.uiHidden) {
+        if (savedInstanceState == null && prefs.uiHidden) {
             Toast.makeText(
                 this,
                 "UI 숨김 모드 · 세 손가락으로 아래로 쓸어내리면 표시됩니다",
@@ -79,6 +110,20 @@ class MainActivity : AppCompatActivity() {
             val initialUrl = intent?.dataString?.takeIf { it.startsWith("http") } ?: HOME_URL
             binding.webView.loadUrl(initialUrl)
         }
+    }
+
+    private fun setupSafeAreaInsets() {
+        ViewCompat.setOnApplyWindowInsetsListener(binding.browserContainer) { view, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            view.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+            insets
+        }
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.isAppearanceLightStatusBars = !prefs.darkMode
+        controller.isAppearanceLightNavigationBars = !prefs.darkMode
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -233,7 +278,10 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.getColor(this, R.color.accent_green)
         )
         binding.swipeRefresh.setOnChildScrollUpCallback { _, _ ->
-            binding.webView.scrollY > 0 || threeFingerTracking || customView != null
+            binding.webView.scrollY > 0 ||
+                isPullRefreshBlockedByPage ||
+                threeFingerTracking ||
+                customView != null
         }
         binding.swipeRefresh.setOnRefreshListener {
             binding.webView.reload()
@@ -284,8 +332,9 @@ class MainActivity : AppCompatActivity() {
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             super.onPageStarted(view, url, favicon)
+            isPullRefreshBlockedByPage = false
+            binding.swipeRefresh.isEnabled = (customView == null)
             updateUrlBar(url)
-            updateNavButtons()
             if (ShortsBlocker.isYouTubeHost(url)) {
                 injectYouTubeScripts(view)
             }
@@ -302,7 +351,9 @@ class MainActivity : AppCompatActivity() {
             super.onPageFinished(view, url)
             binding.swipeRefresh.isRefreshing = false
             updateUrlBar(url)
-            updateNavButtons()
+            if (url != null) {
+                archiveStore.recordWatchHistory(url, view.title)
+            }
             if (ShortsBlocker.isYouTubeHost(url)) {
                 injectYouTubeScripts(view)
             }
@@ -311,7 +362,9 @@ class MainActivity : AppCompatActivity() {
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
             super.doUpdateVisitedHistory(view, url, isReload)
             updateUrlBar(url)
-            updateNavButtons()
+            if (url != null) {
+                archiveStore.recordWatchHistory(url, view.title)
+            }
             if (ShortsBlocker.isYouTubeHost(url)) {
                 if (prefs.shortsBlockEnabled && ShortsBlocker.isShortsUrl(url)) {
                     if (prefs.redirectShortsToWatch) {
@@ -383,6 +436,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        override fun onReceivedTitle(view: WebView?, title: String?) {
+            super.onReceivedTitle(view, title)
+            val currentUrl = view?.url
+            if (!currentUrl.isNullOrBlank() && !title.isNullOrBlank()) {
+                archiveStore.updateHistoryTitle(currentUrl, title)
+            }
+        }
+
         override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
             if (customView != null) {
                 callback?.onCustomViewHidden()
@@ -390,6 +451,7 @@ class MainActivity : AppCompatActivity() {
             }
             customView = view
             customViewCallback = callback
+            binding.swipeRefresh.isEnabled = false
 
             binding.browserContainer.visibility = View.GONE
             binding.fullscreenContainer.visibility = View.VISIBLE
@@ -413,6 +475,7 @@ class MainActivity : AppCompatActivity() {
         customViewCallback?.onCustomViewHidden()
         customView = null
         customViewCallback = null
+        binding.swipeRefresh.isEnabled = !isPullRefreshBlockedByPage
 
         setImmersiveFullscreen(false)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -467,24 +530,37 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnSettings.setOnClickListener {
-            showSettingsDialog()
+            showSettingsSheet()
         }
 
-        binding.btnBack.setOnClickListener {
-            if (binding.webView.canGoBack()) binding.webView.goBack()
+        // Bottom bar: 차단 N | 북마크1 | 북마크2 | 아카이브
+        binding.btnBookmark1.setOnClickListener {
+            saveCurrentPageToBookmark(1)
         }
 
-        binding.btnForward.setOnClickListener {
-            if (binding.webView.canGoForward()) binding.webView.goForward()
+        binding.btnBookmark2.setOnClickListener {
+            saveCurrentPageToBookmark(2)
         }
 
-        binding.btnReload.setOnClickListener {
-            binding.webView.reload()
+        binding.btnArchive.setOnClickListener {
+            showArchiveSheet()
         }
+    }
 
-        binding.btnHome.setOnClickListener {
-            binding.webView.loadUrl(HOME_URL)
+    private fun saveCurrentPageToBookmark(slot: Int) {
+        val url = binding.webView.url
+        if (url.isNullOrBlank()) {
+            Toast.makeText(this, "저장할 페이지가 없습니다", Toast.LENGTH_SHORT).show()
+            return
         }
+        val title = binding.webView.title
+        val isNew = archiveStore.saveBookmark(slot, url, title)
+        val msg = if (isNew) {
+            "북마크$slot 에 저장되었습니다"
+        } else {
+            "북마크$slot 맨 위로 갱신되었습니다"
+        }
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
     }
 
     private fun navigateFromInput(rawInput: String) {
@@ -509,94 +585,267 @@ class MainActivity : AppCompatActivity() {
         binding.webView.loadUrl(url)
     }
 
-    private fun showSettingsDialog() {
-        val shortsModeLabel = if (prefs.redirectShortsToWatch) {
-            "쇼츠 링크 처리: 일반 영상으로 변환 (탭하여 변경)"
-        } else {
-            "쇼츠 링크 처리: 완전 차단 (탭하여 변경)"
+    private fun showSettingsSheet() {
+        val dialog = BottomSheetDialog(this)
+        val sheetView = LayoutInflater.from(this).inflate(R.layout.dialog_settings, null)
+        dialog.setContentView(sheetView)
+        styleBottomSheetTransparent(dialog)
+
+        val btnThemeDark = sheetView.findViewById<TextView>(R.id.btnThemeDark)
+        val btnThemeLight = sheetView.findViewById<TextView>(R.id.btnThemeLight)
+        val switchShorts = sheetView.findViewById<SwitchCompat>(R.id.switchShortsBlock)
+        val switchRedirect = sheetView.findViewById<SwitchCompat>(R.id.switchRedirectWatch)
+        val switchAdBlock = sheetView.findViewById<SwitchCompat>(R.id.switchAdBlock)
+        val switchDesktop = sheetView.findViewById<SwitchCompat>(R.id.switchDesktopMode)
+        val cardHideUi = sheetView.findViewById<View>(R.id.cardHideUi)
+        val btnHome = sheetView.findViewById<View>(R.id.btnSettingsHome)
+        val btnClearCache = sheetView.findViewById<View>(R.id.btnClearCache)
+        val btnResetAll = sheetView.findViewById<View>(R.id.btnResetAll)
+
+        fun styleThemeButtons(isDark: Boolean) {
+            if (isDark) {
+                btnThemeDark.setBackgroundResource(R.drawable.bg_shield_on)
+                btnThemeDark.setTextColor(ContextCompat.getColor(this, R.color.accent_green))
+                btnThemeLight.setBackgroundResource(R.drawable.bg_shield_off)
+                btnThemeLight.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
+            } else {
+                btnThemeLight.setBackgroundResource(R.drawable.bg_shield_on)
+                btnThemeLight.setTextColor(ContextCompat.getColor(this, R.color.accent_green))
+                btnThemeDark.setBackgroundResource(R.drawable.bg_shield_off)
+                btnThemeDark.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
+            }
         }
-        val adBlockLabel = if (prefs.adBlockEnabled) {
-            "유튜브 광고 차단 (브레이브 방식): ON"
-        } else {
-            "유튜브 광고 차단 (브레이브 방식): OFF"
-        }
-        val uiHideLabel = "UI 숨김 (상단 URL창·하단바 숨기기)\n└ 세 손가락 위로: 숨김 / 세 손가락 아래로: 다시 표시"
-        val desktopLabel = if (prefs.desktopMode) {
-            "PC(데스크톱) 모드: ON"
-        } else {
-            "PC(데스크톱) 모드: OFF"
+        styleThemeButtons(prefs.darkMode)
+
+        btnThemeDark.setOnClickListener {
+            if (!prefs.darkMode) {
+                prefs.darkMode = true
+                dialog.dismiss()
+                AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
+                recreate()
+            }
         }
 
-        val items = arrayOf(
-            if (prefs.shortsBlockEnabled) "쇼츠 차단: ON (탭하여 끄기)" else "쇼츠 차단: OFF (탭하여 켜기)",
-            shortsModeLabel,
-            adBlockLabel,
-            uiHideLabel,
-            desktopLabel,
-            "유튜브 캐시 삭제 (로그인 유지)",
-            "쿠키 포함 전체 데이터 초기화"
-        )
+        btnThemeLight.setOnClickListener {
+            if (prefs.darkMode) {
+                prefs.darkMode = false
+                dialog.dismiss()
+                AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
+                recreate()
+            }
+        }
 
-        AlertDialog.Builder(this)
-            .setTitle(R.string.settings_title)
-            .setItems(items) { _, which ->
-                when (which) {
-                    0 -> {
-                        prefs.shortsBlockEnabled = !prefs.shortsBlockEnabled
-                        updateShieldUi()
-                        if (ShortsBlocker.isYouTubeHost(binding.webView.url)) {
-                            injectYouTubeScripts(binding.webView)
-                        }
+        switchShorts.isChecked = prefs.shortsBlockEnabled
+        switchRedirect.isChecked = prefs.redirectShortsToWatch
+        switchAdBlock.isChecked = prefs.adBlockEnabled
+        switchDesktop.isChecked = prefs.desktopMode
+
+        switchShorts.setOnCheckedChangeListener { _, isChecked ->
+            prefs.shortsBlockEnabled = isChecked
+            updateShieldUi()
+            if (ShortsBlocker.isYouTubeHost(binding.webView.url)) {
+                injectYouTubeScripts(binding.webView)
+            }
+        }
+
+        switchRedirect.setOnCheckedChangeListener { _, isChecked ->
+            prefs.redirectShortsToWatch = isChecked
+            if (ShortsBlocker.isYouTubeHost(binding.webView.url)) {
+                injectYouTubeScripts(binding.webView)
+            }
+            val msg = if (isChecked) "쇼츠 링크를 일반 영상으로 변환합니다" else "쇼츠 링크를 완전 차단합니다"
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        }
+
+        switchAdBlock.setOnCheckedChangeListener { _, isChecked ->
+            prefs.adBlockEnabled = isChecked
+            Toast.makeText(
+                this,
+                if (isChecked) "유튜브 광고 차단을 켰습니다" else "유튜브 광고 차단을 껐습니다",
+                Toast.LENGTH_SHORT
+            ).show()
+            binding.webView.reload()
+        }
+
+        switchDesktop.setOnCheckedChangeListener { _, isChecked ->
+            prefs.desktopMode = isChecked
+            applyUserAgent(binding.webView.settings)
+            binding.webView.reload()
+        }
+
+        cardHideUi.setOnClickListener {
+            dialog.dismiss()
+            setUiHidden(true, showToast = true)
+        }
+
+        btnHome.setOnClickListener {
+            dialog.dismiss()
+            binding.webView.loadUrl(HOME_URL)
+        }
+
+        btnClearCache.setOnClickListener {
+            binding.webView.clearCache(true)
+            Toast.makeText(this, "캐시를 삭제했습니다", Toast.LENGTH_SHORT).show()
+            dialog.dismiss()
+            binding.webView.reload()
+        }
+
+        btnResetAll.setOnClickListener {
+            binding.webView.clearCache(true)
+            binding.webView.clearHistory()
+            CookieManager.getInstance().removeAllCookies(null)
+            CookieManager.getInstance().flush()
+            blockedTotal = 0
+            binding.tvBlockedCount.text = "차단 0"
+            Toast.makeText(this, "쿠키와 캐시를 모두 초기화했습니다", Toast.LENGTH_SHORT).show()
+            dialog.dismiss()
+            binding.webView.loadUrl(HOME_URL)
+        }
+
+        dialog.show()
+    }
+
+    private fun showArchiveSheet() {
+        val dialog = BottomSheetDialog(this)
+        val sheetView = LayoutInflater.from(this).inflate(R.layout.dialog_archive, null)
+        dialog.setContentView(sheetView)
+        styleBottomSheetTransparent(dialog, expandFullHeight = true)
+
+        val btnClose = sheetView.findViewById<ImageButton>(R.id.btnCloseArchive)
+
+        val tvHistoryHeader = sheetView.findViewById<TextView>(R.id.tvHistoryHeader)
+        val tvHistoryEmpty = sheetView.findViewById<TextView>(R.id.tvHistoryEmpty)
+        val hsvHistory = sheetView.findViewById<View>(R.id.hsvHistory)
+        val llHistory = sheetView.findViewById<LinearLayout>(R.id.llHistoryContainer)
+        val btnHistoryViewAll = sheetView.findViewById<View>(R.id.btnHistoryViewAll)
+
+        val tvBookmark1Header = sheetView.findViewById<TextView>(R.id.tvBookmark1Header)
+        val tvBookmark1Empty = sheetView.findViewById<TextView>(R.id.tvBookmark1Empty)
+        val hsvBookmark1 = sheetView.findViewById<View>(R.id.hsvBookmark1)
+        val llBookmark1 = sheetView.findViewById<LinearLayout>(R.id.llBookmark1Container)
+        val btnBookmark1ViewAll = sheetView.findViewById<View>(R.id.btnBookmark1ViewAll)
+
+        val tvBookmark2Header = sheetView.findViewById<TextView>(R.id.tvBookmark2Header)
+        val tvBookmark2Empty = sheetView.findViewById<TextView>(R.id.tvBookmark2Empty)
+        val hsvBookmark2 = sheetView.findViewById<View>(R.id.hsvBookmark2)
+        val llBookmark2 = sheetView.findViewById<LinearLayout>(R.id.llBookmark2Container)
+        val btnBookmark2ViewAll = sheetView.findViewById<View>(R.id.btnBookmark2ViewAll)
+
+        val inflater = LayoutInflater.from(this)
+
+        fun openFullList(sectionType: String) {
+            dialog.dismiss()
+            val intent = Intent(this, ArchiveListActivity::class.java).apply {
+                putExtra(ArchiveListActivity.EXTRA_SECTION_TYPE, sectionType)
+            }
+            archiveListLauncher.launch(intent)
+        }
+
+        fun renderHorizontalStrip(
+            items: List<SavedItem>,
+            headerView: TextView,
+            headerLabel: String,
+            emptyView: View,
+            scrollView: View,
+            container: LinearLayout,
+            onDelete: (SavedItem) -> Unit
+        ) {
+            headerView.text = "$headerLabel (${items.size})"
+            container.removeAllViews()
+            if (items.isEmpty()) {
+                emptyView.visibility = View.VISIBLE
+                scrollView.visibility = View.GONE
+            } else {
+                emptyView.visibility = View.GONE
+                scrollView.visibility = View.VISIBLE
+                for (item in items) {
+                    val card = inflater.inflate(R.layout.item_history_card, container, false)
+                    val ivThumb = card.findViewById<ImageView>(R.id.ivThumb)
+                    val tvTitle = card.findViewById<TextView>(R.id.tvTitle)
+                    val btnDelete = card.findViewById<ImageButton>(R.id.btnDelete)
+
+                    tvTitle.text = item.title
+                    ThumbnailLoader.load(ivThumb, item.thumbnailUrl)
+
+                    card.setOnClickListener {
+                        dialog.dismiss()
+                        binding.webView.loadUrl(item.url)
                     }
-                    1 -> {
-                        prefs.redirectShortsToWatch = !prefs.redirectShortsToWatch
-                        if (ShortsBlocker.isYouTubeHost(binding.webView.url)) {
-                            injectYouTubeScripts(binding.webView)
-                        }
-                        val modeMsg = if (prefs.redirectShortsToWatch) {
-                            "쇼츠 링크를 일반 영상 플레이어로 변환합니다"
-                        } else {
-                            "쇼츠 링크를 완전 차단합니다"
-                        }
-                        Toast.makeText(this, modeMsg, Toast.LENGTH_SHORT).show()
+                    btnDelete.setOnClickListener { onDelete(item) }
+                    container.addView(card)
+                }
+            }
+        }
+
+        fun renderArchive() {
+            renderHorizontalStrip(
+                items = archiveStore.getHistory(),
+                headerView = tvHistoryHeader,
+                headerLabel = "시청기록",
+                emptyView = tvHistoryEmpty,
+                scrollView = hsvHistory,
+                container = llHistory,
+                onDelete = { item ->
+                    archiveStore.removeHistoryItem(item.url)
+                    renderArchive()
+                }
+            )
+            renderHorizontalStrip(
+                items = archiveStore.getBookmark1(),
+                headerView = tvBookmark1Header,
+                headerLabel = "북마크 1",
+                emptyView = tvBookmark1Empty,
+                scrollView = hsvBookmark1,
+                container = llBookmark1,
+                onDelete = { item ->
+                    archiveStore.removeBookmarkItem(1, item.url)
+                    renderArchive()
+                }
+            )
+            renderHorizontalStrip(
+                items = archiveStore.getBookmark2(),
+                headerView = tvBookmark2Header,
+                headerLabel = "북마크 2",
+                emptyView = tvBookmark2Empty,
+                scrollView = hsvBookmark2,
+                container = llBookmark2,
+                onDelete = { item ->
+                    archiveStore.removeBookmarkItem(2, item.url)
+                    renderArchive()
+                }
+            )
+        }
+
+        btnClose.setOnClickListener { dialog.dismiss() }
+        btnHistoryViewAll.setOnClickListener { openFullList(ArchiveListActivity.TYPE_HISTORY) }
+        btnBookmark1ViewAll.setOnClickListener { openFullList(ArchiveListActivity.TYPE_BOOKMARK_1) }
+        btnBookmark2ViewAll.setOnClickListener { openFullList(ArchiveListActivity.TYPE_BOOKMARK_2) }
+
+        renderArchive()
+        dialog.show()
+    }
+
+    private fun styleBottomSheetTransparent(
+        dialog: BottomSheetDialog,
+        expandFullHeight: Boolean = false
+    ) {
+        dialog.setOnShowListener {
+            val bottomSheet =
+                dialog.findViewById<FrameLayout>(com.google.android.material.R.id.design_bottom_sheet)
+            if (bottomSheet != null) {
+                bottomSheet.setBackgroundColor(Color.TRANSPARENT)
+                if (expandFullHeight) {
+                    val targetHeight = (resources.displayMetrics.heightPixels * 0.85f).toInt()
+                    bottomSheet.layoutParams = bottomSheet.layoutParams.apply {
+                        height = targetHeight
                     }
-                    2 -> {
-                        prefs.adBlockEnabled = !prefs.adBlockEnabled
-                        val adMsg = if (prefs.adBlockEnabled) {
-                            "유튜브 광고 차단을 켰습니다"
-                        } else {
-                            "유튜브 광고 차단을 껐습니다"
-                        }
-                        Toast.makeText(this, adMsg, Toast.LENGTH_SHORT).show()
-                        binding.webView.reload()
-                    }
-                    3 -> {
-                        setUiHidden(true, showToast = true)
-                    }
-                    4 -> {
-                        prefs.desktopMode = !prefs.desktopMode
-                        applyUserAgent(binding.webView.settings)
-                        binding.webView.reload()
-                    }
-                    5 -> {
-                        binding.webView.clearCache(true)
-                        Toast.makeText(this, "캐시를 삭제했습니다", Toast.LENGTH_SHORT).show()
-                        binding.webView.reload()
-                    }
-                    6 -> {
-                        binding.webView.clearCache(true)
-                        binding.webView.clearHistory()
-                        CookieManager.getInstance().removeAllCookies(null)
-                        CookieManager.getInstance().flush()
-                        blockedTotal = 0
-                        binding.tvBlockedCount.text = "차단 0"
-                        Toast.makeText(this, "쿠키와 캐시를 모두 초기화했습니다", Toast.LENGTH_SHORT).show()
-                        binding.webView.loadUrl(HOME_URL)
+                    BottomSheetBehavior.from(bottomSheet).apply {
+                        state = BottomSheetBehavior.STATE_EXPANDED
+                        skipCollapsed = true
                     }
                 }
             }
-            .setNegativeButton("닫기", null)
-            .show()
+        }
     }
 
     private fun updateShieldUi() {
@@ -615,11 +864,6 @@ class MainActivity : AppCompatActivity() {
         if (url != null && !binding.etUrl.hasFocus()) {
             binding.etUrl.setText(url)
         }
-    }
-
-    private fun updateNavButtons() {
-        binding.btnBack.alpha = if (binding.webView.canGoBack()) 1.0f else 0.35f
-        binding.btnForward.alpha = if (binding.webView.canGoForward()) 1.0f else 0.35f
     }
 
     private fun setupBackNavigation() {
@@ -685,6 +929,17 @@ class MainActivity : AppCompatActivity() {
                     blockedTotal = pageBlockedCount
                 }
                 binding.tvBlockedCount.text = "차단 $blockedTotal"
+            }
+        }
+
+        @JavascriptInterface
+        fun setPullRefreshBlocked(blocked: Boolean) {
+            runOnUiThread {
+                isPullRefreshBlockedByPage = blocked
+                binding.swipeRefresh.isEnabled = !blocked && customView == null
+                if (blocked && binding.swipeRefresh.isRefreshing) {
+                    binding.swipeRefresh.isRefreshing = false
+                }
             }
         }
     }
